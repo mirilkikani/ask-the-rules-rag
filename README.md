@@ -1,4 +1,10 @@
-# Ask the rules: EU AI Act & GDPR answers with page citations, in English and German
+
+
+## What went wrong
+
+- **Cross-language search failed.** The correct page was in the top 5 for only 3 of 26 cross-language questions (12%). Translating the question (EN/DE) and merging the results raised this to 24 of 26 (92%).
+- **Citations were not good enough.** The correct page was cited in 77-79% of runs before the citation fix and 80-86% after it.
+- **Still weak:** an LLM judge rated only 66-67% of answerable questions fully correct. One question (ai16) was wrong in every run. In the red-team test, a poisoned fact was repeated in 1 of 2 runs.# Ask the rules: EU AI Act & GDPR answers with page citations, in English and German
 
 [![tests](https://github.com/mirilkikani/ask-the-rules-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/mirilkikani/ask-the-rules-rag/actions/workflows/tests.yml)
 
