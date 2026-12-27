@@ -6,7 +6,7 @@ import pytest
 
 import cost_log
 import rag
-from eval_cost import ask, grade, pick_questions
+from eval_cost import RAG_CHANGES, SHORT_PROMPT, VARIANTS, ask, grade, pick_questions
 
 
 class FakeGemini:
@@ -90,3 +90,10 @@ def test_grade_needs_the_correct_page_to_be_cited():
     q = {"type": "answerable", "doc": CHUNK["doc"], "correct_pages": [7]}
     assert grade(q, {"refused": False, "chunks": [CHUNK], "cited": [1]})["correct_page_cited"] == 1
     assert grade(q, {"refused": False, "chunks": [CHUNK], "cited": []})["correct_page_cited"] == 0
+
+
+def test_variant_changes_exist_in_rag_and_keep_the_refusal_sentence():
+    for variant, changes in RAG_CHANGES.items():
+        assert variant in VARIANTS
+        assert all(hasattr(rag, name) for name in changes)
+    assert rag.NOT_FOUND in SHORT_PROMPT and len(SHORT_PROMPT) < len(rag.SYSTEM_PROMPT) / 2
