@@ -6,7 +6,7 @@ import pytest
 
 import cost_log
 import rag
-from eval_cost import RAG_CHANGES, SHORT_PROMPT, VARIANTS, ask, grade, pick_questions
+from eval_cost import RAG_CHANGES, SHORT_PROMPT, VARIANTS, ask, grade, pick_questions, unfinished_run
 
 
 class FakeGemini:
@@ -97,3 +97,14 @@ def test_variant_changes_exist_in_rag_and_keep_the_refusal_sentence():
         assert variant in VARIANTS
         assert all(hasattr(rag, name) for name in changes)
     assert rag.NOT_FOUND in SHORT_PROMPT and len(SHORT_PROMPT) < len(rag.SYSTEM_PROMPT) / 2
+
+
+def test_resume_finds_the_biggest_run_and_skips_failed_questions():
+    def row(run, rid, error="0", variant="top3"):
+        return {"run_id": run, "variant": variant, "request_id": rid, "error": error}
+
+    rows = [row("r1", "a"), row("r1", "b"), row("r1", "c", error="1"), row("r2", "a"),
+            row("r3", "x", variant="baseline")]
+    assert unfinished_run(rows, "top3") == ("r1", {"a", "b"})
+    with pytest.raises(ValueError):
+        unfinished_run(rows, "short_prompt")

@@ -3,6 +3,8 @@
 Usage:
     python src/eval_cost.py --limit 10                 # first check: 10 questions, today's setup
     python src/eval_cost.py --variant top3             # one variant, all 80 questions
+    python src/eval_cost.py --variant top3 --resume    # finish a run that stopped (daily free limit)
+    python src/eval_cost.py --variant older_model --review   # read answers that should be refusals
 
 Variants:
     baseline       today's app: question + translation, 5 chunks
@@ -59,6 +61,34 @@ def pick_questions(questions, limit):
     return [questions[i * len(questions) // limit] for i in range(limit)]
 
 
+def unfinished_run(rows, variant):
+    """The biggest run of a variant and the questions it already answered without an error."""
+    runs = {}
+    for row in rows:
+        if row["variant"] == variant:
+            runs.setdefault(row["run_id"], []).append(row)
+    if not runs:
+        raise ValueError(f"no run of {variant} to resume")
+    run_id = max(runs, key=lambda k: (len(runs[k]), k))
+    return run_id, {row["request_id"] for row in runs[run_id] if row["error"] == "0"}
+
+
+def review(variant, questions, run_id, rows, ask_once):
+    """Ask wrongly answered refusal questions again and save the text, so a person can judge it."""
+    wrong = {row["request_id"] for row in rows
+             if row["run_id"] == run_id and row["type"] == "refusal" and row["refused"] == "0"}
+    parts = []
+    for q in questions:
+        if q["id"] in wrong:
+            for n in (1, 2, 3):
+                result = ask_once(q["question"])
+                parts.append(f"{q['id']} try {n}\nQUESTION: {q['question']}\nANSWER: {result['answer']}\n")
+                time.sleep(WAIT_SECONDS)
+    path = OUT_DIR / f"review_{variant}.txt"
+    path.write_text("\n".join(parts), encoding="utf-8")
+    print(f"{len(wrong)} question(s) to review, saved to {path}")
+
+
 def grade(q, r):
     """Same rules as eval_answers.py: was a correct page found, and was it cited?"""
     def is_correct(c):
@@ -90,6 +120,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--variant", choices=VARIANTS, default="baseline")
     parser.add_argument("--limit", type=int, default=0, help="number of questions (0 = all 80)")
+    parser.add_argument("--resume", action="store_true", help="ask only what the biggest run still misses")
+    parser.add_argument("--review", action="store_true", help="save answers to questions that should be refused")
     args = parser.parse_args()
 
     import chromadb                                     # slow imports, not needed for the tests
@@ -107,13 +139,33 @@ def main():
 
     questions = [json.loads(line) for line in QUESTIONS.open(encoding="utf-8")]
     questions = pick_questions(questions, args.limit)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    rows = []
+    if args.resume or args.review:
+        with (OUT_DIR / "answers.csv").open(encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        run_id, done = unfinished_run(rows, args.variant)
+    if args.resume:
+        questions = [q for q in questions if q["id"] not in done]
     with OLD_ANSWERS.open(encoding="utf-8", newline="") as f:
         old = {row["id"]: row["answer"] for row in csv.DictReader(f)}
 
     embedder = SentenceTransformer(rag.EMBED_MODEL)
     collection = chromadb.PersistentClient(path="chroma_db").get_collection(rag.COLLECTION)
     client = genai.Client(api_key=api_key, http_options={"timeout": TIMEOUT_SECONDS * 1000})   # in ms
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+    def ask_once(text):
+        return rag.answer(text, embedder, collection, client, **VARIANTS[args.variant])
+
+    if args.review:
+        review(args.variant, questions, run_id, rows, ask_once)
+        return
+    if args.resume:                                     # drop the failed rows, they are asked again now
+        keep = [row for row in rows if not (row["run_id"] == run_id and row["error"] == "1")]
+        with (OUT_DIR / "answers.csv").open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=ANSWER_FIELDS)
+            writer.writeheader()
+            writer.writerows(keep)
     cost_log.start(OUT_DIR / "calls.csv", run_id, args.variant)
     print(f"run {run_id}, variant {args.variant}, {len(questions)} questions\n")
 
@@ -121,7 +173,7 @@ def main():
     for i, q in enumerate(questions, start=1):
         row = {"run_id": run_id, "variant": args.variant, "request_id": q["id"], "type": q["type"],
                "lang": q["lang"], "cross_language": int(bool(q.get("cross_language"))), "error": 0}
-        r, error = ask(q, lambda text: rag.answer(text, embedder, collection, client, **VARIANTS[args.variant]))
+        r, error = ask(q, ask_once)
         if error:
             row["error"] = 1
             errors += 1
