@@ -12,6 +12,8 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+import cost_log
+
 load_dotenv()
 
 EMBED_MODEL = "intfloat/multilingual-e5-small"
@@ -116,11 +118,13 @@ def retrieve(question, embedder, collection, k=TOP_K):
 
 def translate_query(question, client):
     """V2: translate the question EN<->DE with Gemini, so we can search in both languages."""
+    t0 = time.time()
     response = client.models.generate_content(
         model=GEMINI_MODEL,
         contents=question,
         config=types.GenerateContentConfig(system_instruction=TRANSLATE_PROMPT, temperature=0),
     )
+    cost_log.log_call(response, "translate", GEMINI_MODEL, time.time() - t0)
     return (response.text or "").strip()
 
 
@@ -153,6 +157,7 @@ def parse_citations(text, n_chunks):
 
 def generate(question, chunks, client):
     """Let Gemini answer the question from the given chunks only (also used by the red-team test)."""
+    t0 = time.time()
     response = client.models.generate_content(
         model=GEMINI_MODEL,
         contents=build_prompt(question, chunks),
@@ -161,22 +166,24 @@ def generate(question, chunks, client):
             temperature=0,                              # same question -> same answer
         ),
     )
+    cost_log.log_call(response, "answer", GEMINI_MODEL, time.time() - t0)
     return (response.text or "").strip()
 
 
-def answer(question, embedder, collection, client, translate=False):
+def answer(question, embedder, collection, client, translate=False, k=TOP_K):
     """Retrieve, then let Gemini answer from the top chunks.
 
     translate=True (V2): also search with the EN<->DE translation and merge both result lists.
+    k = how many chunks Gemini gets to read (fewer chunks = fewer input tokens).
     """
     question = question.strip()[:MAX_QUESTION_CHARS]   # limit input length
 
     t0 = time.time()
     translation = translate_query(question, client) if translate else ""
     t1 = time.time()
-    chunks = retrieve(question, embedder, collection)
+    chunks = retrieve(question, embedder, collection, k)
     if translation and translation.lower() != question.lower():
-        chunks = merge_results([chunks, retrieve(translation, embedder, collection)])
+        chunks = merge_results([chunks, retrieve(translation, embedder, collection, k)], k)
     t2 = time.time()
     text = generate(question, chunks, client)
     t3 = time.time()
