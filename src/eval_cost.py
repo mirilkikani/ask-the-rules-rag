@@ -130,7 +130,8 @@ def main():
     if args.variant == "baseline":
         print(f"Same answer text as in November: {same_text}/{len(questions)}")
     print(f"Saved to {OUT_DIR}")
-    if errors:
+    # one lost question is fine in a full run (it is left out later), but not in the short check
+    if in_a_row == MAX_ERRORS_IN_A_ROW or (args.limit and errors):
         sys.exit(1)
 
 
