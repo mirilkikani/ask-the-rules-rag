@@ -10,3 +10,6 @@ data/processed/
 # raw screen recordings and temporary screenshots (only the GIF / final PNG go to GitHub)
 docs/*.mp4
 docs/app_screenshot_new.png
+
+# cost measurements are published in the ai-token-saver project
+eval/cost/
