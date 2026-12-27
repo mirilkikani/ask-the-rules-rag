@@ -578,7 +578,7 @@ st.markdown(
 
 st.divider()
 st.markdown(   # at the bottom (also visible on phones, where the sidebar is hidden)
-    "<div class='built-by'><span class='built-by-name'>Built by Miril Kikani</span>"
+    "<div class='built-by'><span class='built-by-name'>Built by <a href='https://www.mirilkikani.com' target='_blank' rel='noopener' style='color:inherit;text-decoration:underline'>Miril Kikani</a></span>"
     f"<a class='side-link' href='{LINKEDIN_URL}' target='_blank'>LinkedIn ↗</a>"
     f"<a class='side-link' href='{REPO_URL}' target='_blank'>GitHub repo ↗</a></div>",
     unsafe_allow_html=True,
