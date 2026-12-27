@@ -6,7 +6,7 @@ import pytest
 
 import cost_log
 import rag
-from eval_cost import grade, pick_questions
+from eval_cost import ask, grade, pick_questions
 
 
 class FakeGemini:
@@ -41,6 +41,7 @@ def test_each_call_is_one_row_without_any_text(tmp_path):
     cost_log.set_request("gd01")
     rag.translate_query("my private question", FakeGemini(USAGE))
     rag.generate("my private question", [CHUNK], FakeGemini(USAGE))
+    cost_log.save_request()
     rows = list(csv.DictReader(path.open(encoding="utf-8")))
     assert [(r["request_id"], r["call_no"], r["step"]) for r in rows] == [
         ("gd01", "1", "translate"), ("gd01", "2", "answer")]
@@ -53,6 +54,23 @@ def test_missing_token_counts_stop_the_measurement(tmp_path):
     cost_log.start(tmp_path / "calls.csv", "run1", "baseline")
     with pytest.raises(ValueError):
         rag.generate("What is this?", [CHUNK], FakeGemini(None))
+
+
+def test_failed_try_is_not_counted(tmp_path):
+    path = tmp_path / "calls.csv"
+    cost_log.start(path, "run1", "baseline")
+    tries = []
+
+    def fails_once(text):
+        tries.append(text)
+        rag.translate_query(text, FakeGemini(USAGE))
+        if len(tries) == 1:
+            raise RuntimeError("429 limit")
+        return "answer"
+
+    assert ask({"id": "ai01", "question": "q"}, fails_once, wait=lambda s: None) == ("answer", "")
+    assert len(tries) == 2
+    assert [r["call_no"] for r in csv.DictReader(path.open(encoding="utf-8"))] == ["1"]
 
 
 def test_k_limits_the_chunks_gemini_reads(monkeypatch):

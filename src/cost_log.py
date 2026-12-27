@@ -5,7 +5,11 @@ It is OFF by default, so the live app does not write anything. An evaluation scr
     cost_log.start("eval/cost/calls.csv", run_id="20261227-1200", variant="baseline")
     cost_log.set_request("ai01")
     ... rag.answer(...) ...
+    cost_log.save_request()
     cost_log.stop()
+
+Rows are written only by save_request(). When a question fails and is asked again, the calls of the
+failed try are dropped, so every question counts exactly once.
 """
 import csv
 from datetime import datetime, timezone
@@ -14,11 +18,11 @@ from pathlib import Path
 FIELDS = ["run_id", "variant", "request_id", "call_no", "ts_utc", "step", "model",
           "input_tokens", "cached_tokens", "output_tokens", "thinking_tokens", "latency_ms"]
 
-_state = {"path": None, "run_id": "", "variant": "", "request_id": "", "call_no": 0}
+_state = {"path": None, "run_id": "", "variant": "", "request_id": "", "rows": []}
 
 
 def start(path, run_id, variant):
-    _state.update(path=Path(path), run_id=run_id, variant=variant, request_id="", call_no=0)
+    _state.update(path=Path(path), run_id=run_id, variant=variant, request_id="", rows=[])
 
 
 def stop():
@@ -26,13 +30,12 @@ def stop():
 
 
 def set_request(request_id):
-    _state.update(request_id=request_id, call_no=0)
+    _state.update(request_id=request_id, rows=[])
 
 
 def log_call(response, step, model, seconds):
-    """Write the token counts that Gemini reports for this call. Does nothing while the log is off."""
-    path = _state["path"]
-    if path is None:
+    """Remember the token counts that Gemini reports for this call. Does nothing while the log is off."""
+    if _state["path"] is None:
         return
     usage = getattr(response, "usage_metadata", None)
     if usage is None or getattr(usage, "prompt_token_count", None) is None:
@@ -41,10 +44,9 @@ def log_call(response, step, model, seconds):
     def count(name):
         return getattr(usage, name, None) or 0          # Gemini leaves unused counts empty
 
-    _state["call_no"] += 1
-    row = {
+    _state["rows"].append({
         "run_id": _state["run_id"], "variant": _state["variant"], "request_id": _state["request_id"],
-        "call_no": _state["call_no"],
+        "call_no": len(_state["rows"]) + 1,
         "ts_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "step": step, "model": model,
         "input_tokens": count("prompt_token_count"),    # includes the cached tokens
@@ -52,8 +54,14 @@ def log_call(response, step, model, seconds):
         "output_tokens": count("candidates_token_count"),
         "thinking_tokens": count("thoughts_token_count"),
         "latency_ms": round(seconds * 1000),
-    }
-    append_row(path, FIELDS, row)
+    })
+
+
+def save_request():
+    """Write the calls of the current question to the file."""
+    for row in _state["rows"]:
+        append_row(_state["path"], FIELDS, row)
+    _state["rows"] = []
 
 
 def append_row(path, fields, row):

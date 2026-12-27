@@ -26,6 +26,8 @@ QUESTIONS = Path("eval/questions.jsonl")
 OLD_ANSWERS = Path("eval/results/answers_500_translate.csv")
 OUT_DIR = Path("eval/cost")
 WAIT_SECONDS = 5          # pause between questions (free tier rate limit)
+RETRY_SECONDS = 30
+MAX_ERRORS_IN_A_ROW = 3   # then stop: the daily free limit is probably used up
 VARIANTS = {
     "baseline": {"translate": True, "k": 5},
     "top3": {"translate": True, "k": 3},
@@ -52,6 +54,21 @@ def grade(q, r):
         "correct_page_retrieved": int(any(is_correct(c) for c in r["chunks"])),
         "correct_page_cited": int(any(is_correct(r["chunks"][n - 1]) for n in r["cited"])),
     }
+
+
+def ask(q, ask_once, wait=time.sleep):
+    """Ask one question, with one retry. Only the calls of the successful try are logged."""
+    for attempt in (1, 2):
+        cost_log.set_request(q["id"])
+        try:
+            result = ask_once(q["question"])
+            cost_log.save_request()
+            return result, ""
+        except Exception as e:  # noqa: BLE001
+            if attempt == 2:
+                return None, str(e)[:120]
+            print(f"   error, retry in {RETRY_SECONDS} s: {str(e)[:80]}")
+            wait(RETRY_SECONDS)
 
 
 def main():
@@ -84,23 +101,27 @@ def main():
     cost_log.start(OUT_DIR / "calls.csv", run_id, args.variant)
     print(f"run {run_id}, variant {args.variant}, {len(questions)} questions\n")
 
-    errors = correct = answerable = same_text = 0
+    errors = in_a_row = correct = answerable = same_text = 0
     for i, q in enumerate(questions, start=1):
-        cost_log.set_request(q["id"])
         row = {"run_id": run_id, "variant": args.variant, "request_id": q["id"], "type": q["type"],
                "lang": q["lang"], "cross_language": int(bool(q.get("cross_language"))), "error": 0}
-        try:
-            r = answer(q["question"], embedder, collection, client, **VARIANTS[args.variant])
+        r, error = ask(q, lambda text: answer(text, embedder, collection, client, **VARIANTS[args.variant]))
+        if error:
+            row["error"] = 1
+            errors += 1
+            in_a_row += 1
+            print(f"[{i:2}/{len(questions)}] {q['id']}: ERROR {error}")
+        else:
+            in_a_row = 0
             row.update(grade(q, r))
             answerable += q["type"] == "answerable"
             correct += row["correct_page_cited"]
             same_text += r["answer"].replace("\n", " ") == old.get(q["id"])
             print(f"[{i:2}/{len(questions)}] {q['id']}: ok")
-        except Exception as e:  # noqa: BLE001
-            row["error"] = 1
-            errors += 1
-            print(f"[{i:2}/{len(questions)}] {q['id']}: ERROR {str(e)[:120]}")
         cost_log.append_row(OUT_DIR / "answers.csv", ANSWER_FIELDS, row)
+        if in_a_row == MAX_ERRORS_IN_A_ROW:
+            print("Stopped: too many errors in a row. The free limit may be used up, try again tomorrow.")
+            break
         time.sleep(WAIT_SECONDS)
     cost_log.stop()
 
@@ -109,6 +130,8 @@ def main():
     if args.variant == "baseline":
         print(f"Same answer text as in November: {same_text}/{len(questions)}")
     print(f"Saved to {OUT_DIR}")
+    if errors:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
