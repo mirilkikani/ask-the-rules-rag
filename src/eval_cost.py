@@ -30,6 +30,7 @@ OLD_ANSWERS = Path("eval/results/answers_500_translate.csv")
 OUT_DIR = Path("eval/cost")
 WAIT_SECONDS = 5          # pause between questions (free tier rate limit)
 RETRY_SECONDS = 30
+TIMEOUT_SECONDS = 60      # without a limit, one lost request can block the whole run
 MAX_ERRORS_IN_A_ROW = 3   # then stop: the daily free limit is probably used up
 VARIANTS = {
     "baseline": {"translate": True, "k": 5},
@@ -111,7 +112,7 @@ def main():
 
     embedder = SentenceTransformer(rag.EMBED_MODEL)
     collection = chromadb.PersistentClient(path="chroma_db").get_collection(rag.COLLECTION)
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": TIMEOUT_SECONDS * 1000})   # in ms
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     cost_log.start(OUT_DIR / "calls.csv", run_id, args.variant)
     print(f"run {run_id}, variant {args.variant}, {len(questions)} questions\n")
